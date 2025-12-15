@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>浮浮酱的幸运大转盘</title>
+    <style>
+        :root {
+            --wheel-size: 300px;
+            --wheel-border: 10px;
+            --primary-color: #ff6b6b;
+            --secondary-color: #feca57;
+            --text-color: #ffffff;
+            --btn-size: 60px;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+            background-color: #f0f2f5;
+        }
+
+        h1 {
+            color: #333;
+            margin-bottom: 20px;
+            text-shadow: 1px 1px 2px rgba(0,0,0,0.1);
+        }
+
+        /* 转盘容器 */
+        .wheel-container {
+            position: relative;
+            width: var(--wheel-size);
+            height: var(--wheel-size);
+            border-radius: 50%;
+            box-shadow: 0 10px 20px rgba(0,0,0,0.2);
+            border: var(--wheel-border) solid #fff;
+            overflow: hidden; /* 防止内容溢出 */
+        }
+
+        /* 实际旋转的转盘 */
+        .wheel {
+            width: 100%;
+            height: 100%;
+            border-radius: 50%;
+            position: relative;
+            transition: transform 4s cubic-bezier(0.25, 0.1, 0.25, 1); /* 缓动效果：先快后慢 */
+            /* 使用锥形渐变绘制扇区背景 (6等分) */
+            background: conic-gradient(
+                    var(--primary-color) 0% 16.66%,
+                    var(--secondary-color) 16.66% 33.33%,
+                    var(--primary-color) 33.33% 50%,
+                    var(--secondary-color) 50% 66.66%,
+                    var(--primary-color) 66.66% 83.33%,
+                    var(--secondary-color) 83.33% 100%
+            );
+        }
+
+        /* 奖项文本容器 */
+        .prize-label {
+            position: absolute;
+            top: 0;
+            left: 50%;
+            width: 20px; /* 窄一点，只作为定位基准 */
+            height: 50%; /* 半径长度 */
+            transform-origin: bottom center; /* 以圆心为旋转点 */
+            display: flex;
+            justify-content: center;
+            padding-top: 20px;
+            box-sizing: border-box;
+            color: var(--text-color);
+            font-weight: bold;
+            font-size: 14px;
+            text-shadow: 1px 1px 0 rgba(0,0,0,0.2);
+            /* 防止文字换行影响布局，竖向排列更好看喵 */
+            writing-mode: vertical-rl;
+            text-orientation: upright;
+            pointer-events: none; /* 避免遮挡点击 */
+        }
+
+        /* 指针 */
+        .pointer {
+            position: absolute;
+            top: -15px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 30px;
+            height: 40px;
+            background-color: #ff4757;
+            clip-path: polygon(50% 100%, 0% 0%, 100% 0%);
+            z-index: 10;
+            filter: drop-shadow(0 2px 2px rgba(0,0,0,0.3));
+        }
+
+        /* 中间开始按钮 */
+        .start-btn {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: var(--btn-size);
+            height: var(--btn-size);
+            background-color: #fff;
+            border-radius: 50%;
+            border: 4px solid #ff4757;
+            color: #ff4757;
+            font-weight: bold;
+            font-size: 16px;
+            cursor: pointer;
+            z-index: 20;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.2);
+            transition: transform 0.2s, background-color 0.2s;
+        }
+
+        .start-btn:hover {
+            transform: translate(-50%, -50%) scale(1.1);
+            background-color: #ffe2e2;
+        }
+
+        .start-btn:disabled {
+            background-color: #ccc;
+            border-color: #999;
+            color: #666;
+            cursor: not-allowed;
+            transform: translate(-50%, -50%) scale(1);
+        }
+
+        /* 结果弹窗样式优化 */
+        .result-box {
+            margin-top: 30px;
+            padding: 15px 30px;
+            background: white;
+            border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+            font-size: 1.2em;
+            display: none; /* 默认隐藏 */
+            animation: fadeIn 0.5s;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+    </style>
+</head>
+<body>
+
+<h1>✨ 幸运大转盘 ✨</h1>
+
+<div class="wheel-container">
+    <!-- 顶部固定指针 -->
+    <div class="pointer"></div>
+
+    <!-- 转动部分 -->
+    <div class="wheel" id="wheel">
+        <!-- 奖项标签将由 JS 动态生成 -->
+    </div>
+
+    <!-- 开始按钮 -->
+    <button class="start-btn" id="startBtn">开始</button>
+</div>
+
+<div class="result-box" id="resultBox"></div>
+
+<script>
+    /**
+     * 浮浮酱的代码逻辑说明喵：
+     * 1. 奖项配置化，方便调整 (Open/Closed Principle)
+     * 2. 角度计算公式：targetAngle = 360 * totalRounds + (360 - itemIndex * itemAngle)
+     *    解释：指针在顶部(0度)，要让索引为 i 的扇区停在顶部，转盘需要逆时针旋转 i*angle 度，
+     *    或者顺时针旋转 360 - i*angle 度。
+     * 3. 为了视觉居中，我们在基础角度上减去 半个扇区的角度 (itemAngle/2)。
+     */
+
+        // 配置奖项 (逆时针顺序排列，对应 CSS conic-gradient 的角度方向)
+        // 0度起始位置在12点钟方向
+    const prizes = [
+            { name: "一等奖", color: "#ff6b6b" }, // 0-60度
+            { name: "二等奖", color: "#feca57" }, // 60-120度
+            { name: "三等奖", color: "#ff6b6b" }, // ...
+            { name: "四等奖", color: "#feca57" },
+            { name: "50元红包", color: "#ff6b6b" },
+            { name: "谢谢参与", color: "#feca57" }
+        ];
+
+    const wheel = document.getElementById('wheel');
+    const startBtn = document.getElementById('startBtn');
+    const resultBox = document.getElementById('resultBox');
+
+    let currentRotation = 0; // 记录当前转过的总角度，避免回退
+    const sectorAngle = 360 / prizes.length; // 每个扇区 60 度
+
+    // 初始化：渲染奖项文字
+    function initWheel() {
+        prizes.forEach((prize, index) => {
+            const label = document.createElement('div');
+            label.className = 'prize-label';
+            label.innerText = prize.name;
+            // 计算旋转角度：将文字旋转到对应扇区的中心
+            // 扇区起始角度：index * sectorAngle
+            // 扇区中心角度：index * sectorAngle + sectorAngle / 2
+            const rotateAngle = index * sectorAngle + sectorAngle / 2;
+            label.style.transform = `translateX(-50%) rotate(${rotateAngle}deg)`;
+            wheel.appendChild(label);
+        });
+    }
+
+    // 核心抽奖逻辑
+    function startLottery() {
+        if (startBtn.disabled) return;
+
+        // 1. 锁定按钮，防止重复点击
+        startBtn.disabled = true;
+        resultBox.style.display = 'none';
+        resultBox.innerText = '';
+
+        // 2. 随机生成中奖索引 (0-5)
+        // 在实际工程中，这里应该请求后端 API 获取结果喵～
+        const winningIndex = Math.floor(Math.random() * prizes.length);
+        const winningPrize = prizes[winningIndex];
+
+        console.log(`预定中奖：索引 ${winningIndex} - ${winningPrize.name}`);
+
+        // 3. 计算旋转角度 (逻辑核心)
+        const basicRounds = 5; // 至少转 5 圈
+        const totalRounds = 360 * basicRounds;
+
+        // 目标是将 winningIndex 对应的扇区中心转到 0 度位置（指针位置）
+        // 扇区中心位置：winningIndex * sectorAngle + sectorAngle/2
+        // 需要顺时针旋转的角度 = 360 - 扇区中心位置
+        // 加上之前的 currentRotation 保持连续性
+        // 加上 totalRounds 增加旋转圈数
+
+        // 先取余数，去掉之前的多余圈数，只保留当前视图的角度状态，防止计算累积误差
+        // 但为了 CSS 动画顺滑，我们直接在 currentRotation 基础上累加
+
+        // 计算 offset: 让该扇区中心对准 0 度
+        // 比如 索引0 (0-60度)，中心30度。 目标转动：-30度 (即330度)
+        const targetAngleRelative = 360 - (winningIndex * sectorAngle + sectorAngle / 2);
+
+        // 加上一点点随机偏移？(±20度) 让指针不总是死板地指在正中间？
+        // 浮浮酱决定加上这个细节，让效果更真实喵！(｡♡‿♡｡)
+        const randomOffset = (Math.random() - 0.5) * 40; // -20 到 +20 度
+
+        // 最终目标角度 = 当前角度 + 至少5圈 + 相对目标的差值 + 随机偏移
+        // 这样写有个问题：需要基于 currentRotation 对齐。
+
+        // 更稳健的算法：
+        // 下一次的基础角度 = 当前角度向上取整到 360 的倍数 + 5圈
+        const nextBase = Math.ceil(currentRotation / 360) * 360 + totalRounds;
+        const finalRotation = nextBase + targetAngleRelative + randomOffset;
+
+        // 4. 执行动画
+        currentRotation = finalRotation;
+        wheel.style.transform = `rotate(${currentRotation}deg)`;
+
+        // 5. 监听动画结束
+        // 使用 setTimeout 作为 fallback，或者 one-time event listener
+        const transitionDuration = 4000; // CSS中设置的 4s
+
+        setTimeout(() => {
+            // 动画结束后的回调
+            startBtn.disabled = false;
+            showResult(winningPrize.name);
+        }, transitionDuration + 100); //稍微延时一点点确保动画完全停稳
+    }
+
+    function showResult(text) {
+        resultBox.innerText = `🎉 恭喜您获得：${text}`;
+        resultBox.style.display = 'block';
+
+        // 开心的颜文字
+        if(text.includes("谢谢")){
+            resultBox.innerText += " (下次一定中喵！)";
+        } else {
+            resultBox.innerText += " (*^▽^*)";
+        }
+    }
+
+    // 启动初始化
+    initWheel();
+    startBtn.addEventListener('click', startLottery);
+
+</script>
+</body>
+</html>
